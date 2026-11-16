@@ -219,10 +219,8 @@ pub fn run(args: Args) -> std::io::Result<()> {
         cmd.args(["--setenv", "LANG", "C.UTF-8"]);
     }
 
-    // Prepend /tau-shims to PATH so the xdg-open shim wins over any real
-    // xdg-open that might appear in the inherited /nix/store paths.
     let host_path = std::env::var("PATH").unwrap_or_default();
-    cmd.args(["--setenv", "PATH", &format!("/tau-shims:{host_path}")]);
+    cmd.args(["--setenv", "PATH", &jail_path(&pi, &host_path)]);
 
     // Forced overrides go last so they win over anything inherited or fallback'd.
     for (k, v) in ALWAYS_FORCE {
@@ -309,6 +307,17 @@ pub fn run(args: Args) -> std::io::Result<()> {
 
     // exec replaces this process; only returns on failure
     Err(cmd.exec())
+}
+
+/// /tau-shims goes first so the xdg-open shim wins over any real xdg-open in
+/// the inherited /nix/store paths. pi's own (canonical, /nix/store) bin dir
+/// comes next: the host profile dirs that normally provide `pi` aren't
+/// mounted, and extensions such as pi-subagents spawn `pi` via PATH.
+fn jail_path(pi: &std::path::Path, host_path: &str) -> String {
+    match pi.parent() {
+        Some(dir) => format!("/tau-shims:{}:{host_path}", dir.display()),
+        None => format!("/tau-shims:{host_path}"),
+    }
 }
 
 fn io_error(msg: impl Into<String>) -> std::io::Error {
@@ -436,6 +445,15 @@ mod tests {
     fn star_only_matches_everything() {
         assert!(match_pattern("anything", "*"));
         assert!(match_pattern("", "*"));
+    }
+
+    #[test]
+    fn jail_path_includes_pi_dir() {
+        let pi = PathBuf::from("/nix/store/abc-pi-wrapped/bin/pi");
+        assert_eq!(
+            jail_path(&pi, "/a:/b"),
+            "/tau-shims:/nix/store/abc-pi-wrapped/bin:/a:/b"
+        );
     }
 
     #[test]
